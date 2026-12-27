@@ -1,3 +1,4 @@
+from adrf import mixins
 from adrf import viewsets
 from adrf.views import APIView
 from rest_framework.decorators import action
@@ -62,7 +63,9 @@ class VertexTypePropertiesView(APIView):
         )
 
 
-class OntologyModelViewSet(viewsets.GenericViewSet, ComponentMixin):
+class OntologyModelViewSet(
+    viewsets.GenericViewSet, mixins.ListModelMixin, ComponentMixin
+):
     component_name = COMPONENT_NAME
     queryset = OntologyModel.objects.all().order_by("name")
     serializer_class = OntologyModelBriefSerializer
@@ -113,7 +116,12 @@ class OperationsViewSet(viewsets.GenericViewSet, ComponentMixin):
         return Response(created, status=201)
 
 
-class OntologyViewSet(viewsets.GenericViewSet, ComponentMixin):
+class OntologyViewSet(
+    viewsets.GenericViewSet,
+    mixins.ListModelMixin,
+    mixins.RetrieveModelMixin,
+    ComponentMixin,
+):
     component_name = COMPONENT_NAME
     serializer_class = OntologyBriefSerializer
     http_method_names = ["get", "head", "options"]
