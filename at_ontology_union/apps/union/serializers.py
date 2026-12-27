@@ -1,5 +1,6 @@
 from adrf import fields
 from adrf import serializers
+from rest_framework import serializers as drf_serializers
 
 from at_ontology_union.apps.union import service
 from at_ontology_union.apps.union.models import UnionModelSettings
@@ -73,3 +74,173 @@ class OntologyBriefSerializer(serializers.Serializer):
     imports = fields.JSONField(read_only=True)
     vertices_count = fields.IntegerField(read_only=True, required=False)
     relationships_count = fields.IntegerField(read_only=True, required=False)
+
+
+class VertexTypePropertyBriefSerializer(drf_serializers.Serializer):
+    id = drf_serializers.CharField()
+    name = drf_serializers.CharField()
+    label = drf_serializers.CharField(
+        required=False, allow_null=True, allow_blank=True
+    )
+    model_name = drf_serializers.CharField()
+
+
+class PropertySelectionItemSerializer(drf_serializers.Serializer):
+    vertex_type_id = drf_serializers.CharField()
+    property_definition_ids = drf_serializers.ListField(
+        child=drf_serializers.CharField(),
+        required=False,
+        allow_empty=True,
+    )
+
+
+class SelectionStatsRequestSerializer(drf_serializers.Serializer):
+    ontology_model_name = drf_serializers.CharField()
+    ontology_ids = drf_serializers.ListField(
+        child=drf_serializers.CharField(),
+        required=False,
+        allow_empty=True,
+    )
+
+
+class SelectionLimitsSerializer(drf_serializers.Serializer):
+    max_vertices = drf_serializers.IntegerField()
+    max_relationships = drf_serializers.IntegerField()
+
+
+class SelectionTotalsSerializer(drf_serializers.Serializer):
+    vertices = drf_serializers.IntegerField()
+    relationships = drf_serializers.IntegerField()
+
+
+class SelectionVertexTypeCountSerializer(drf_serializers.Serializer):
+    vertex_type_id = drf_serializers.CharField()
+    vertex_type_name = drf_serializers.CharField()
+    model_name = drf_serializers.CharField()
+    count = drf_serializers.IntegerField()
+
+
+class SelectionRelationshipTypeCountSerializer(drf_serializers.Serializer):
+    relationship_type_id = drf_serializers.CharField()
+    relationship_type_name = drf_serializers.CharField()
+    model_name = drf_serializers.CharField()
+    count = drf_serializers.IntegerField()
+
+
+class SelectionOntologyStatsSerializer(drf_serializers.Serializer):
+    ontology_id = drf_serializers.CharField()
+    ontology_name = drf_serializers.CharField()
+    vertices = drf_serializers.IntegerField()
+    relationships = drf_serializers.IntegerField()
+
+
+class SelectionLimitExceededSerializer(drf_serializers.Serializer):
+    kind = drf_serializers.CharField()
+    count = drf_serializers.IntegerField()
+    limit = drf_serializers.IntegerField()
+
+
+class SelectionStatsResponseSerializer(drf_serializers.Serializer):
+    mode = drf_serializers.CharField()
+    limits = SelectionLimitsSerializer()
+    totals = SelectionTotalsSerializer()
+    by_vertex_type = SelectionVertexTypeCountSerializer(many=True)
+    by_relationship_type = SelectionRelationshipTypeCountSerializer(many=True)
+    per_ontology = SelectionOntologyStatsSerializer(many=True)
+    exceeds = drf_serializers.BooleanField()
+    exceeded = SelectionLimitExceededSerializer(many=True)
+
+
+class OperationSourceSerializer(drf_serializers.Serializer):
+    ontology_id = drf_serializers.CharField()
+    entity_id = drf_serializers.CharField()
+
+
+class OperationVertexSerializer(drf_serializers.Serializer):
+    id = drf_serializers.CharField()
+    name = drf_serializers.CharField()
+    label = drf_serializers.CharField(
+        required=False, allow_null=True, allow_blank=True
+    )
+    vertex_type_id = drf_serializers.CharField()
+    vertex_type_name = drf_serializers.CharField()
+    similarity = drf_serializers.FloatField()
+    sources = OperationSourceSerializer(many=True)
+
+
+class OperationEdgeSerializer(drf_serializers.Serializer):
+    id = drf_serializers.CharField()
+    source_id = drf_serializers.CharField()
+    target_id = drf_serializers.CharField()
+    relationship_type_id = drf_serializers.CharField()
+    relationship_type_name = drf_serializers.CharField()
+    name = drf_serializers.CharField(allow_null=True, allow_blank=True)
+    label = drf_serializers.CharField(allow_null=True, allow_blank=True)
+    sources = OperationSourceSerializer(many=True)
+
+
+class OperationMatchSerializer(drf_serializers.Serializer):
+    vertex_a_id = drf_serializers.CharField()
+    vertex_b_id = drf_serializers.CharField()
+    vertex_a_label = drf_serializers.CharField(allow_null=True, allow_blank=True)
+    vertex_b_label = drf_serializers.CharField(allow_null=True, allow_blank=True)
+    score = drf_serializers.FloatField()
+    initial_score = drf_serializers.FloatField()
+    kind = drf_serializers.CharField()
+
+
+class OperationResultSerializer(drf_serializers.Serializer):
+    operation = drf_serializers.CharField()
+    mode = drf_serializers.CharField()
+    hierarchy_relationship_type_id = drf_serializers.CharField(
+        allow_null=True
+    )
+    hierarchy_relationship_type_name = drf_serializers.CharField(
+        required=False, allow_null=True, allow_blank=True
+    )
+    vertices = OperationVertexSerializer(many=True)
+    edges = OperationEdgeSerializer(many=True)
+    matches = OperationMatchSerializer(many=True)
+    tree = drf_serializers.JSONField(allow_null=True)
+    stats = drf_serializers.JSONField()
+    warnings = drf_serializers.ListField(
+        child=drf_serializers.CharField(), allow_empty=True
+    )
+
+
+class PreviewOperationRequestSerializer(drf_serializers.Serializer):
+    ontology_model_name = drf_serializers.CharField()
+    ontology_ids = drf_serializers.ListField(
+        child=drf_serializers.CharField(),
+        allow_empty=True,
+    )
+    property_selection = PropertySelectionItemSerializer(
+        many=True, required=False
+    )
+    min_score = drf_serializers.FloatField(required=False, allow_null=True)
+
+
+class SaveOperationRequestSerializer(PreviewOperationRequestSerializer):
+    name = drf_serializers.CharField()
+    label = drf_serializers.CharField(
+        required=False, allow_null=True, allow_blank=True
+    )
+    description = drf_serializers.CharField(
+        required=False, allow_null=True, allow_blank=True
+    )
+    is_public = drf_serializers.BooleanField(required=False, allow_null=True)
+
+
+class SavedOntologySerializer(drf_serializers.Serializer):
+    id = drf_serializers.CharField()
+    name = drf_serializers.CharField()
+    label = drf_serializers.CharField(
+        required=False, allow_null=True, allow_blank=True
+    )
+    description = drf_serializers.CharField(
+        required=False, allow_null=True, allow_blank=True
+    )
+    is_public = drf_serializers.BooleanField()
+    imports = drf_serializers.JSONField()
+    vertices_count = drf_serializers.IntegerField()
+    relationships_count = drf_serializers.IntegerField()

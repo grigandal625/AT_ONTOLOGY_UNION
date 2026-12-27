@@ -6,14 +6,15 @@ from at_ontology_union.apps.union.views import OperationsViewSet
 from at_ontology_union.apps.union.views import UnionModelSettingsViewSet
 from at_ontology_union.apps.union.views import VertexTypePropertiesView
 from at_ontology_union.utils.routers import DefaultRouter
+from at_ontology_union.utils.routers import SimpleRouter
 
 router = DefaultRouter()
 router.register(r"model-settings", UnionModelSettingsViewSet, basename="model-settings")
 router.register(r"ontology-models", OntologyModelViewSet, basename="ontology-models")
 router.register(r"ontologies", OntologyViewSet, basename="ontologies")
 
-preview_view = OperationsViewSet.as_view({"post": "preview"})
-save_view = OperationsViewSet.as_view({"post": "save_result"})
+operations_router = SimpleRouter()
+operations_router.register(r"", OperationsViewSet, basename="operations")
 
 urlpatterns = [
     path(
@@ -21,7 +22,6 @@ urlpatterns = [
         VertexTypePropertiesView.as_view(),
         name="vertex-type-properties",
     ),
-    path("preview/", preview_view, name="preview"),
-    path("save/", save_view, name="save"),
+    *operations_router.urls,
     *router.urls,
 ]

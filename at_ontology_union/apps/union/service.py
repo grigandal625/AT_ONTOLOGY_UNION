@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from asgiref.sync import sync_to_async
 from django.db import IntegrityError
+from django.db.models import Count
 from rest_framework.exceptions import NotAuthenticated
 from rest_framework.exceptions import NotFound
 from rest_framework.exceptions import ValidationError
@@ -17,6 +18,9 @@ from at_ontology.apps.ontology_model.models import VertexType
 from at_ontology.apps.ontology_model.models import VertexTypePropertyDefinition
 from at_ontology_union.apps.union.exceptions import Conflict
 from at_ontology_union.apps.union.models import UnionModelSettings
+
+MAX_TOTAL_VERTICES = 600
+MAX_TOTAL_RELATIONSHIPS = 2000
 
 
 @dataclass(frozen=True)
@@ -683,6 +687,176 @@ async def get_compatible_ontologies_for_model(
     return data["public"] + data["personal"]
 
 
+def _parse_stats_ontology_ids(ontology_ids) -> list[uuid.UUID]:
+    if ontology_ids is None:
+        return []
+    if not isinstance(ontology_ids, list):
+        raise ValidationError({"ontology_ids": "Ожидается список идентификаторов"})
+    parsed: list[uuid.UUID] = []
+    for item in ontology_ids:
+        if not isinstance(item, str) or not item.strip():
+            raise ValidationError(
+                {"ontology_ids": "Идентификатор онтологии должен быть строкой"}
+            )
+        parsed.append(_parse_uuid(item.strip(), "ontology_ids"))
+    return parsed
+
+
+async def get_selection_stats(
+    ontology_model_name: str,
+    ontology_ids,
+    *,
+    user_id: int | None,
+) -> dict:
+    model = await _get_model_by_name(ontology_model_name)
+    settings = await get_effective_model_settings(model.name)
+    parsed_ids = _parse_stats_ontology_ids(ontology_ids)
+    vertex_type_ids = {uuid.UUID(value) for value in settings.vertex_type_ids}
+    relationship_type_ids = {
+        uuid.UUID(value) for value in settings.effective_relationship_type_ids
+    }
+    by_vertex_type: dict[str, dict] = {}
+    by_relationship_type: dict[str, dict] = {}
+    per_ontology: list[dict] = []
+    total_vertices = 0
+    total_relationships = 0
+    for ontology_id in parsed_ids:
+        ontology = await Ontology.objects.filter(pk=ontology_id).afirst()
+        if ontology is None:
+            raise NotFound("Онтология не найдена")
+        if ontology.user_id is not None and ontology.user_id != user_id:
+            raise NotFound("Онтология не найдена")
+        model_ids = await get_ontology_model_ids(ontology.id)
+        if model.id not in model_ids:
+            raise ValidationError(
+                {
+                    "ontology_ids": (
+                        f"Онтология «{ontology.name}» несовместима с моделью "
+                        f"«{model.name}»"
+                    )
+                }
+            )
+        ontology_vertices = 0
+        async for row in (
+            Vertex.objects.filter(
+                ontology_id=ontology.id, type_id__in=vertex_type_ids
+            )
+            .values("type_id", "type__name", "type__ontology_model__name")
+            .order_by()
+            .annotate(count=Count("id"))
+        ):
+            key = str(row["type_id"])
+            count = row["count"]
+            ontology_vertices += count
+            entry = by_vertex_type.setdefault(
+                key,
+                {
+                    "vertex_type_id": key,
+                    "vertex_type_name": row["type__name"],
+                    "model_name": row["type__ontology_model__name"],
+                    "count": 0,
+                },
+            )
+            entry["count"] += count
+        ontology_relationships = 0
+        async for row in (
+            Relationship.objects.filter(
+                ontology_id=ontology.id,
+                type_id__in=relationship_type_ids,
+                source__type_id__in=vertex_type_ids,
+                target__type_id__in=vertex_type_ids,
+            )
+            .values("type_id", "type__name", "type__ontology_model__name")
+            .order_by()
+            .annotate(count=Count("id"))
+        ):
+            key = str(row["type_id"])
+            count = row["count"]
+            ontology_relationships += count
+            entry = by_relationship_type.setdefault(
+                key,
+                {
+                    "relationship_type_id": key,
+                    "relationship_type_name": row["type__name"],
+                    "model_name": row["type__ontology_model__name"],
+                    "count": 0,
+                },
+            )
+            entry["count"] += count
+        per_ontology.append(
+            {
+                "ontology_id": str(ontology.id),
+                "ontology_name": ontology.name,
+                "vertices": ontology_vertices,
+                "relationships": ontology_relationships,
+            }
+        )
+        total_vertices += ontology_vertices
+        total_relationships += ontology_relationships
+    exceeded = []
+    if total_vertices > MAX_TOTAL_VERTICES:
+        exceeded.append(
+            {"kind": "vertices", "count": total_vertices, "limit": MAX_TOTAL_VERTICES}
+        )
+    if total_relationships > MAX_TOTAL_RELATIONSHIPS:
+        exceeded.append(
+            {
+                "kind": "relationships",
+                "count": total_relationships,
+                "limit": MAX_TOTAL_RELATIONSHIPS,
+            }
+        )
+    return {
+        "mode": settings.mode,
+        "limits": {
+            "max_vertices": MAX_TOTAL_VERTICES,
+            "max_relationships": MAX_TOTAL_RELATIONSHIPS,
+        },
+        "totals": {
+            "vertices": total_vertices,
+            "relationships": total_relationships,
+        },
+        "by_vertex_type": sorted(
+            by_vertex_type.values(),
+            key=lambda item: (
+                item["model_name"],
+                item["vertex_type_name"],
+                item["vertex_type_id"],
+            ),
+        ),
+        "by_relationship_type": sorted(
+            by_relationship_type.values(),
+            key=lambda item: (
+                item["model_name"],
+                item["relationship_type_name"],
+                item["relationship_type_id"],
+            ),
+        ),
+        "per_ontology": per_ontology,
+        "exceeds": bool(exceeded),
+        "exceeded": exceeded,
+    }
+
+
+def _validate_operation_limits(stats: dict) -> None:
+    if not stats.get("exceeds"):
+        return
+    parts = []
+    for item in stats.get("exceeded", []):
+        label = "вершин" if item["kind"] == "vertices" else "связей"
+        parts.append(f"{label} {item['count']} > {item['limit']}")
+    raise ValidationError(
+        {
+            "detail": (
+                "Превышен лимит элементов операции: "
+                + ", ".join(parts)
+                + ". Сузьте набор типов вершин/связей в настройках модели "
+                "или выберите меньше онтологий."
+            )
+        }
+    )
+
+
 def _validate_ontology_ids(ontology_ids) -> list[uuid.UUID]:
     if not isinstance(ontology_ids, list) or len(ontology_ids) < 2:
         raise ValidationError({"ontology_ids": "Нужно выбрать минимум две онтологии"})
@@ -732,6 +906,10 @@ async def _prepare_operation(
     validated_min_score = _validate_min_score(min_score)
     model = await _get_model_by_name(ontology_model_name)
     settings = await get_effective_model_settings(model.name)
+    stats = await get_selection_stats(
+        model.name, [str(value) for value in parsed_ids], user_id=user_id
+    )
+    _validate_operation_limits(stats)
     validated_selection = await validate_property_selection(property_selection, settings)
     loaded = []
     for ontology_id in parsed_ids:
