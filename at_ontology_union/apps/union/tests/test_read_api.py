@@ -100,7 +100,7 @@ class ReadApiTests(TestCase):
         data = response.json()
         public_names = {item["name"] for item in data["public"]}
         assert "Public applied" in public_names
-        assert "Base only ontology" in public_names
+        assert "Base only ontology" not in public_names
         assert "Foreign ontology" not in public_names
         assert "Personal applied" not in public_names
         item = next(

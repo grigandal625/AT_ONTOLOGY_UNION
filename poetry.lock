@@ -166,7 +166,7 @@ whitenoise = "^6.9.0"
 type = "git"
 url = "https://github.com/grigandal625/AT-ONTOLOGY.git"
 reference = "main"
-resolved_reference = "b939e94d92af1cfe255f57aab6738830ff9c8253"
+resolved_reference = "44f5b879132a2fc14907d70a4b7c2f3e7255270b"
 
 [[package]]
 name = "at-ontology-parser"
